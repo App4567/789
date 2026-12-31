@@ -53,15 +53,19 @@ footer{color:#48484a;text-align:center;margin-top:36px;font-size:.85rem}
 #forceFs.portrait-video #forceInner{width:100dvw;height:100dvh;transform:translate(-50%,-50%)}
 #forceFs.portrait-video video{object-fit:contain}
 #forceFs.fs-fill video{object-fit:cover}
+#fsControls{position:absolute;top:50%;left:50%;z-index:2;pointer-events:none}
+#forceFs.rotated #fsControls{width:100dvh;height:100dvw;transform:translate(-50%,-50%) rotate(90deg)}
+#forceFs:not(.rotated) #fsControls{width:100dvw;height:100dvh;transform:translate(-50%,-50%)}
 #fsExit{position:absolute;top:calc(env(safe-area-inset-top) + 12px);left:14px;z-index:2;width:52px;height:52px;border-radius:50%;background:rgba(0,0,0,.55);font-size:1.15rem}
+#forceFs.rotated #fsExit{top:14px}
 #fsExit{opacity:0;pointer-events:none;transition:opacity .25s}
 #forceFs.show-controls #fsExit{opacity:1;pointer-events:auto}
 #fsSeekFlash{position:absolute;top:50%;transform:translateY(-50%);z-index:3;padding:.7rem 1.1rem;border-radius:999px;background:rgba(0,0,0,.6);color:#fff;font-size:1.3rem;font-weight:700;opacity:0;pointer-events:none;transition:opacity .18s}
 #fsSeekFlash.show{opacity:1}
-#fsScrubRow{position:absolute;left:20px;right:20px;bottom:calc(env(safe-area-inset-bottom) + 34px);padding:0 2px;box-sizing:border-box;z-index:2;display:flex;align-items:center;gap:.7rem;color:#2fd68a;font-variant-numeric:tabular-nums;font-weight:700;opacity:0;pointer-events:none;transition:opacity .25s}
-#forceFs.show-controls #fsScrubRow{opacity:1}
-#forceFs.show-controls #fsScrub{pointer-events:auto}
-#fsScrub{flex:1;height:52px;margin:0;-webkit-appearance:none;appearance:none;background:transparent;touch-action:none}
+#fsScrubRow{position:absolute;left:20px;right:20px;bottom:calc(env(safe-area-inset-bottom) + 34px);padding:0 2px;box-sizing:border-box;z-index:2;display:flex;align-items:center;gap:.7rem;color:#2fd68a;font-variant-numeric:tabular-nums;font-weight:700;opacity:0;pointer-events:none;transition:opacity .25s;touch-action:none}
+#forceFs.rotated #fsScrubRow{bottom:24px}
+#forceFs.show-controls #fsScrubRow{opacity:1;pointer-events:auto}
+#fsScrub{flex:1;height:52px;margin:0;-webkit-appearance:none;appearance:none;background:transparent;touch-action:none;pointer-events:none}
 #fsScrub::-webkit-slider-runnable-track{height:5px;background:rgba(47,214,138,.4);border-radius:3px}
 #fsScrub::-webkit-slider-thumb{-webkit-appearance:none;width:18px;height:28px;margin-top:-11.5px;border-radius:6px;background:#2fd68a}
 </style></head><body>
@@ -78,7 +82,7 @@ footer{color:#48484a;text-align:center;margin-top:36px;font-size:.85rem}
 </div>
 <div id="ytStatus">Loading trending…</div>
 <div id="ytResults"></div>
-<footer>789 0.6</footer>
+<footer>789 0.7</footer>
 <div id="player">
 <button id="closeBtn" type="button">✕ Close</button>
 <div id="stage" class="aspect-original"></div>
@@ -96,7 +100,7 @@ footer{color:#48484a;text-align:center;margin-top:36px;font-size:.85rem}
 </div>
 <div id="playerTitle"></div><div id="playerSub"></div>
 </div>
-<div id="forceFs"><div id="forceInner"></div><button id="fsExit" type="button" aria-label="Exit fullscreen">✕</button><div id="fsSeekFlash"></div><div id="fsScrubRow"><span id="fsCur">0:00</span><input id="fsScrub" type="range" min="0" max="1000" value="0" aria-label="Seek"><span id="fsDur">0:00</span></div></div>
+<div id="forceFs"><div id="forceInner"></div><div id="fsControls"><button id="fsExit" type="button" aria-label="Exit fullscreen">✕</button><div id="fsSeekFlash"></div><div id="fsScrubRow"><span id="fsCur">0:00</span><input id="fsScrub" type="range" min="0" max="1000" value="0" aria-label="Seek"><span id="fsDur">0:00</span></div></div></div>
 <audio id="audioEl" preload="metadata" playsinline style="display:none"></audio>
 <video id="videoEl" preload="metadata" playsinline webkit-playsinline style="display:none"></video>
 <script>
@@ -302,11 +306,19 @@ applyFsOrientation(el);box.classList.add("open");
 if(el.tagName==="VIDEO"&&!el.dataset.fsOrientBound){el.dataset.fsOrientBound="1";["loadedmetadata","loadeddata","resize"].forEach(ev=>el.addEventListener(ev,()=>{if(box.classList.contains("open"))applyFsOrientation(el);}));}
 pokeFsControls();syncFsScrub();clearInterval(fsSyncTimer);fsSyncTimer=setInterval(syncFsScrub,500);});
 $("fsExit").addEventListener("click",exitFs);
-$("fsScrub").addEventListener("input",e=>{fsScrubbing=true;const m=fsVideo();
-if(m&&isFinite(m.duration)&&m.duration)$("fsCur").textContent=fmtDur(m.duration*e.target.value/1000);pokeFsControls();});
-$("fsScrub").addEventListener("change",e=>{const m=fsVideo();
-if(m&&isFinite(m.duration)&&m.duration)m.currentTime=m.duration*e.target.value/1000;
-fsScrubbing=false;syncFsScrub();pokeFsControls();});
+function fsScrubFraction(e){const r=$("fsScrub").getBoundingClientRect();
+const f=$("forceFs").classList.contains("rotated")?(e.clientY-r.top)/r.height:(e.clientX-r.left)/r.width;
+return Math.max(0,Math.min(1,f||0));}
+function fsScrubPreview(e){const m=fsVideo();const f=fsScrubFraction(e);$("fsScrub").value=Math.round(f*1000);
+if(m&&isFinite(m.duration)&&m.duration)$("fsCur").textContent=fmtDur(m.duration*f);pokeFsControls();return f;}
+$("fsScrubRow").addEventListener("pointerdown",e=>{e.preventDefault();fsScrubbing=true;
+try{$("fsScrubRow").setPointerCapture(e.pointerId);}catch{}fsScrubPreview(e);});
+$("fsScrubRow").addEventListener("pointermove",e=>{if(fsScrubbing)fsScrubPreview(e);});
+const fsScrubEnd=e=>{if(!fsScrubbing)return;const f=fsScrubPreview(e);const m=fsVideo();
+if(m&&isFinite(m.duration)&&m.duration)m.currentTime=m.duration*f;
+fsScrubbing=false;syncFsScrub();pokeFsControls();};
+$("fsScrubRow").addEventListener("pointerup",fsScrubEnd);
+$("fsScrubRow").addEventListener("pointercancel",()=>{fsScrubbing=false;syncFsScrub();});
 $("forceFs").addEventListener("click",e=>{
 if(e.target.closest("button")||e.target.closest("#fsScrubRow"))return;
 const box=$("forceFs");
@@ -323,4 +335,4 @@ applyAspect();updateSpeedBtn();ytSearch("");
 if("serviceWorker" in navigator&&/^https?:$/.test(location.protocol)){
 let reloaded=false;navigator.serviceWorker.addEventListener("controllerchange",()=>{if(reloaded)return;reloaded=true;location.reload();});
 window.addEventListener("load",()=>navigator.serviceWorker.register("./sw.js").then(r=>r.update()).catch(()=>{}));}
-</script><div style="position:fixed;top:calc(env(safe-area-inset-top) + 8px);right:12px;z-index:50;font-size:12px;color:#888;font-weight:600;pointer-events:none">0.6</div></body></html>
+</script><div style="position:fixed;top:calc(env(safe-area-inset-top) + 8px);right:12px;z-index:50;font-size:12px;color:#888;font-weight:600;pointer-events:none">0.7</div></body></html>
