@@ -51,6 +51,16 @@ footer{color:#48484a;text-align:center;margin-top:36px;font-size:.85rem}
 #forceFs:not(.rotated) #forceInner{width:100dvw;height:100dvh;transform:translate(-50%,-50%)}
 #forceInner video,#forceInner iframe{width:100%;height:100%;object-fit:contain;background:#000;border:0;display:block}
 #fsExit{position:absolute;top:calc(env(safe-area-inset-top) + 12px);left:14px;z-index:2;width:52px;height:52px;border-radius:50%;background:rgba(0,0,0,.55);font-size:1.15rem}
+#fsExit{opacity:0;pointer-events:none;transition:opacity .25s}
+#forceFs.show-controls #fsExit{opacity:1;pointer-events:auto}
+#fsSeekFlash{position:absolute;top:50%;transform:translateY(-50%);z-index:3;padding:.7rem 1.1rem;border-radius:999px;background:rgba(0,0,0,.6);color:#fff;font-size:1.3rem;font-weight:700;opacity:0;pointer-events:none;transition:opacity .18s}
+#fsSeekFlash.show{opacity:1}
+#fsScrubRow{position:absolute;left:16px;right:16px;bottom:calc(env(safe-area-inset-bottom) + 24px);z-index:2;display:flex;align-items:center;gap:.7rem;color:#2fd68a;font-variant-numeric:tabular-nums;font-weight:700;opacity:0;pointer-events:none;transition:opacity .25s}
+#forceFs.show-controls #fsScrubRow{opacity:1}
+#forceFs.show-controls #fsScrub{pointer-events:auto}
+#fsScrub{flex:1;height:52px;margin:0;-webkit-appearance:none;appearance:none;background:transparent;touch-action:none}
+#fsScrub::-webkit-slider-runnable-track{height:5px;background:rgba(47,214,138,.4);border-radius:3px}
+#fsScrub::-webkit-slider-thumb{-webkit-appearance:none;width:24px;height:36px;margin-top:-15.5px;border-radius:6px;background:#2fd68a}
 </style></head><body>
 <h1>7<span>8</span>9</h1>
 <form id="ytSearchForm"><input id="ytQuery" type="search" placeholder="Search YouTube, or paste a link…" autocomplete="off"><button type="submit">Search</button></form>
@@ -65,7 +75,7 @@ footer{color:#48484a;text-align:center;margin-top:36px;font-size:.85rem}
 </div>
 <div id="ytStatus">Loading trending…</div>
 <div id="ytResults"></div>
-<footer>789 0.4</footer>
+<footer>789 0.5</footer>
 <div id="player">
 <button id="closeBtn" type="button">✕ Close</button>
 <div id="stage" class="aspect-original"></div>
@@ -83,7 +93,7 @@ footer{color:#48484a;text-align:center;margin-top:36px;font-size:.85rem}
 </div>
 <div id="playerTitle"></div><div id="playerSub"></div>
 </div>
-<div id="forceFs"><div id="forceInner"></div><button id="fsExit" type="button" aria-label="Exit fullscreen">✕</button></div>
+<div id="forceFs"><div id="forceInner"></div><button id="fsExit" type="button" aria-label="Exit fullscreen">✕</button><div id="fsSeekFlash"></div><div id="fsScrubRow"><span id="fsCur">0:00</span><input id="fsScrub" type="range" min="0" max="1000" value="0" aria-label="Seek"><span id="fsDur">0:00</span></div></div>
 <audio id="audioEl" preload="metadata" playsinline style="display:none"></audio>
 <video id="videoEl" preload="metadata" playsinline webkit-playsinline style="display:none"></video>
 <script>
@@ -151,13 +161,14 @@ $("ytStatus").textContent=q?`${items.length} results for “${q}”`:`🔥 Trend
 }catch(e){console.warn(e);$("ytStatus").textContent="Couldn't reach YouTube search. Try again, or paste a video link.";}}
 const audioRank=f=>{const t=f.audioTrack||{};const name=`${t.displayName||""} ${t.id||""} ${f.audioTrackId||""}`.toLowerCase();
 if(t.audioIsDefault||/original|default/.test(name))return 0;if(/english|\ben\b|en-us|en_us/.test(name))return 1;if(!name.trim())return 2;return 3;};
-const sortAudio=(a,b)=>audioRank(a)-audioRank(b)||(b.bitrate||0)-(a.bitrate||0);
+const sortAudio=(a,b)=>audioRank(a)-audioRank(b)||((/mp4/.test(b.type||"")?1:0)-(/mp4/.test(a.type||"")?1:0))||(b.bitrate||0)-(a.bitrate||0);
 async function ytStreamData(id){const out={audio:[],hls:"",thumb:"",muxed:[]};
 try{const r=await fetch(`https://yt.chocolatemoo53.com/api/v1/videos/${encodeURIComponent(id)}`,{signal:feedTimeout(20000)});
 if(r.ok){const d=await r.json();out.thumb=(d.videoThumbnails||[]).find(t=>t.quality==="medium")?.url||"";
 (d.adaptiveFormats||[]).filter(f=>f.url&&/^audio\//.test(f.type||"")).sort(sortAudio).forEach(f=>{if(!out.audio.includes(f.url))out.audio.push(f.url);});
 out.hls=d.hlsUrl||"";
 (d.formatStreams||[]).filter(f=>f.url).sort((a,b)=>(parseInt(b.resolution)||0)-(parseInt(a.resolution)||0)).forEach(f=>{if(!out.muxed.includes(f.url))out.muxed.push(f.url);});}}catch{}
+if(out.audio.length)return out;
 for(const base of PIPED_APIS){try{const r=await fetch(`${base}/streams/${encodeURIComponent(id)}`,{signal:feedTimeout(20000)});if(!r.ok)continue;const d=await r.json();
 out.thumb=out.thumb||d.thumbnailUrl||"";out.hls=out.hls||d.hls||"";
 (d.audioStreams||[]).filter(a=>a.url).sort((a,b)=>(b.bitrate||0)-(a.bitrate||0)).forEach(a=>{if(!out.audio.includes(a.url))out.audio.push(a.url);});
@@ -220,14 +231,14 @@ dashPlayer.initialize(el,`https://yt.chocolatemoo53.com/api/manifest/dash/id/${e
 el.playbackRate=speed;el.addEventListener("loadedmetadata",()=>restorePos(el),{once:true});
 setLcd("▶ WATCH • NO ADS");
 }catch(e){clearTimeout(watchdog);fallback();}}
-async function listenYt(v){const token=++playToken;killDash();openPlayer(v,"audio");setLcd("🎧 LOADING AUDIO…");
+async function listenYt(v){const token=++playToken;killDash();openPlayer(v,"audio");try{const ae=$("audioEl");if(!ae.getAttribute("src")){ae.src="data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=";}const pp=ae.play();if(pp&&pp.catch)pp.catch(()=>{});}catch{}setLcd("🎧 LOADING AUDIO…");
 const data=await ytStreamData(v.id);if(token!==playToken||!current||current.id!==v.id||currentKind!=="audio")return;
 const cands=[...data.audio,...(data.hls?[data.hls]:[])];
 if(!cands.length){setLcd("⚠ AUDIO UNAVAILABLE — TRY ▶ WATCH");return;}
 let attempt=0;const tryNext=()=>{const el=mount("audio",cands[attempt++],v,data.thumb);setLcd("🎧 YOUTUBE AUDIO • LOCK-SCREEN READY");
 const onErr=()=>{if(token!==playToken||!current||current.id!==v.id||currentKind!=="audio")return;
 if(attempt<cands.length){setLcd("🎧 TRYING ANOTHER STREAM…");tryNext();}else setLcd("⚠ AUDIO STREAM BLOCKED — TRY ▶ WATCH");};
-const stall=setTimeout(()=>{if(!el.paused&&el.readyState<3&&el.currentTime===0)onErr();},14000);
+const stall=setTimeout(()=>{if(el.readyState<3&&el.currentTime<1)onErr();},8000);
 el.addEventListener("playing",()=>clearTimeout(stall),{once:true});
 el.addEventListener("error",()=>{clearTimeout(stall);onErr();},{once:true});};
 tryNext();}
@@ -260,17 +271,41 @@ if(m.duration)$("scrub").value=Math.round(m.currentTime/m.duration*1000);
 $("tCur").textContent=fmtDur(m.currentTime);$("tDur").textContent=fmtDur(m.duration||0);});
 m.addEventListener("play",()=>{if(m===mediaEl())$("playBtn").textContent="⏸ Pause";});
 m.addEventListener("pause",()=>{if(m===mediaEl()){$("playBtn").textContent="▶ Play";savePos();}});});
-let fsHome=null;
+let fsHome=null,fsHideTimer=0,fsTapTimer=0,fsFlashTimer=0,fsSyncTimer=0,fsScrubbing=false;
+function fsVideo(){const el=$("forceInner").firstElementChild;return el&&el.tagName==="VIDEO"?el:null;}
+function pokeFsControls(){const box=$("forceFs");box.classList.add("show-controls");clearTimeout(fsHideTimer);fsHideTimer=setTimeout(()=>box.classList.remove("show-controls"),3000);}
+function syncFsScrub(){const m=fsVideo();if(!m)return;
+if(!fsScrubbing&&isFinite(m.duration)&&m.duration)$("fsScrub").value=Math.round(m.currentTime/m.duration*1000);
+$("fsCur").textContent=fmtDur(m.currentTime||0);$("fsDur").textContent=fmtDur(isFinite(m.duration)?m.duration:0);}
+function flashFsSeek(txt,fwd){const f=$("fsSeekFlash");f.textContent=txt;f.style.left=fwd?"auto":"12%";f.style.right=fwd?"12%":"auto";
+f.classList.add("show");clearTimeout(fsFlashTimer);fsFlashTimer=setTimeout(()=>f.classList.remove("show"),650);}
 function exitFs(){const box=$("forceFs"),inner=$("forceInner");const el=inner.firstElementChild;
-if(el&&fsHome)fsHome.appendChild(el);fsHome=null;box.classList.remove("open","rotated");}
+if(el&&fsHome)fsHome.appendChild(el);fsHome=null;box.classList.remove("open","rotated","show-controls");
+clearTimeout(fsHideTimer);clearTimeout(fsTapTimer);clearTimeout(fsFlashTimer);clearInterval(fsSyncTimer);fsSyncTimer=0;fsTapTimer=0;}
 $("fsBtn").addEventListener("click",()=>{const stage=$("stage");const el=stage.querySelector("video,iframe");if(!el)return;
 const box=$("forceFs"),inner=$("forceInner");fsHome=stage;inner.innerHTML="";inner.appendChild(el);
-box.classList.toggle("rotated",window.innerHeight>window.innerWidth);box.classList.add("open");});
+box.classList.toggle("rotated",window.innerHeight>window.innerWidth);box.classList.add("open");
+pokeFsControls();syncFsScrub();clearInterval(fsSyncTimer);fsSyncTimer=setInterval(syncFsScrub,500);});
 $("fsExit").addEventListener("click",exitFs);
+$("fsScrub").addEventListener("input",e=>{fsScrubbing=true;const m=fsVideo();
+if(m&&isFinite(m.duration)&&m.duration)$("fsCur").textContent=fmtDur(m.duration*e.target.value/1000);pokeFsControls();});
+$("fsScrub").addEventListener("change",e=>{const m=fsVideo();
+if(m&&isFinite(m.duration)&&m.duration)m.currentTime=m.duration*e.target.value/1000;
+fsScrubbing=false;syncFsScrub();pokeFsControls();});
+$("forceFs").addEventListener("click",e=>{
+if(e.target.closest("button")||e.target.closest("#fsScrubRow"))return;
+const box=$("forceFs");
+if(fsTapTimer){clearTimeout(fsTapTimer);fsTapTimer=0;const m=fsVideo();if(!m)return;
+const fwd=box.classList.contains("rotated")?e.clientY>innerHeight/2:e.clientX>innerWidth/2;
+m.currentTime=Math.max(0,Math.min(isFinite(m.duration)?m.duration:1e9,m.currentTime+(fwd?10:-10)));
+flashFsSeek(fwd?"⏩ +10s":"⏪ -10s",fwd);syncFsScrub();pokeFsControls();return;}
+fsTapTimer=setTimeout(()=>{fsTapTimer=0;
+if(box.classList.contains("show-controls")){box.classList.remove("show-controls");clearTimeout(fsHideTimer);}
+else pokeFsControls();},250);});
 document.addEventListener("visibilitychange",()=>{savePos();});
 window.addEventListener("pagehide",savePos);
 applyAspect();updateSpeedBtn();ytSearch("");
 if("serviceWorker" in navigator&&/^https?:$/.test(location.protocol)){
 let reloaded=false;navigator.serviceWorker.addEventListener("controllerchange",()=>{if(reloaded)return;reloaded=true;location.reload();});
 window.addEventListener("load",()=>navigator.serviceWorker.register("./sw.js").then(r=>r.update()).catch(()=>{}));}
-</script><div style="position:fixed;top:calc(env(safe-area-inset-top) + 8px);right:12px;z-index:50;font-size:12px;color:#888;font-weight:600;pointer-events:none">0.4</div></body></html>
+</script><div style="position:fixed;top:calc(env(safe-area-inset-top) + 8px);right:12px;z-index:50;font-size:12px;color:#888;font-weight:600;pointer-events:none">0.5</div></body></html>
