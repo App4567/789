@@ -33,7 +33,7 @@ footer{color:#48484a;text-align:center;margin-top:36px;font-size:.85rem}
 #stage{position:relative;width:100%;aspect-ratio:16/9;background:#000;border-radius:16px;overflow:hidden;display:flex;align-items:center;justify-content:center;flex:0 0 auto}
 #stage video,#stage iframe{width:100%;height:100%;border:0;display:block;background:#000;object-fit:contain}
 #stage.aspect-original video{object-fit:contain}#stage.aspect-fill video{object-fit:cover}#stage.aspect-stretch video{object-fit:fill}
-#stage.aspect-43{aspect-ratio:4/3}#stage.aspect-square{aspect-ratio:1/1}#stage.aspect-portrait{aspect-ratio:9/16;max-height:62dvh;margin:auto}
+#stage.aspect-43{aspect-ratio:4/3}#stage.aspect-square{aspect-ratio:1/1}#stage.aspect-portrait{aspect-ratio:9/16;max-height:62vh;max-height:62dvh;margin:auto}
 #stage img.art{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 #lcd{color:#8e8e93;font-size:.85rem;padding:12px 2px 0;word-break:break-word}
 #scrubWrap{position:relative;height:52px}
@@ -53,15 +53,15 @@ footer{color:#48484a;text-align:center;margin-top:36px;font-size:.85rem}
 #closeBtn::after{content:"";position:absolute;inset:-12px -14px;border-radius:999px}
 #forceFs{position:fixed;inset:0;z-index:999;background:#000;display:none}#forceFs.open{display:block}
 #forceInner{position:absolute;top:50%;left:50%;background:#000}
-#forceFs.rotated #forceInner{width:100dvh;height:100dvw;transform:translate(-50%,-50%) rotate(90deg)}
-#forceFs:not(.rotated) #forceInner{width:100dvw;height:100dvh;transform:translate(-50%,-50%)}
+#forceFs.rotated #forceInner{width:100vh;height:100vw;width:100dvh;height:100dvw;transform:translate(-50%,-50%) rotate(90deg)}
+#forceFs:not(.rotated) #forceInner{width:100vw;height:100vh;width:100dvw;height:100dvh;transform:translate(-50%,-50%)}
 #forceInner video,#forceInner iframe{width:100%;height:100%;object-fit:contain;background:#000;border:0;display:block}
-#forceFs.portrait-video #forceInner{width:100dvw;height:100dvh;transform:translate(-50%,-50%)}
+#forceFs.portrait-video #forceInner{width:100vw;height:100vh;width:100dvw;height:100dvh;transform:translate(-50%,-50%)}
 #forceFs.portrait-video video{object-fit:contain}
 #forceFs.fs-fill video{object-fit:cover}
 #fsControls{position:absolute;top:50%;left:50%;z-index:2;pointer-events:none}
-#forceFs.rotated #fsControls{width:100dvh;height:100dvw;transform:translate(-50%,-50%) rotate(90deg)}
-#forceFs:not(.rotated) #fsControls{width:100dvw;height:100dvh;transform:translate(-50%,-50%)}
+#forceFs.rotated #fsControls{width:100vh;height:100vw;width:100dvh;height:100dvw;transform:translate(-50%,-50%) rotate(90deg)}
+#forceFs:not(.rotated) #fsControls{width:100vw;height:100vh;width:100dvw;height:100dvh;transform:translate(-50%,-50%)}
 #fsExit{position:absolute;top:calc(env(safe-area-inset-top) + 12px);right:14px;z-index:2;width:52px;height:52px;border-radius:50%;background:rgba(0,0,0,.55);font-size:1.15rem;opacity:.35;pointer-events:auto!important;touch-action:manipulation;transition:opacity .25s}
 #fsExit::after{content:"";position:absolute;inset:-12px;border-radius:50%}
 #forceFs.rotated #fsExit{top:14px}
@@ -89,7 +89,7 @@ video::-webkit-media-controls,video::-webkit-media-controls-enclosure,video::-we
 </div>
 <div id="ytStatus">Loading trending…</div>
 <div id="ytResults"></div>
-<footer>789 0.11</footer>
+<footer>789 0.12</footer>
 <div id="player" class="is-video">
 <button id="closeBtn" type="button">✕ Close</button>
 <div id="stage" class="aspect-original"></div>
@@ -115,10 +115,21 @@ video::-webkit-media-controls,video::-webkit-media-controls-enclosure,video::-we
 
 "use strict";
 const $=id=>document.getElementById(id);
+// Visible error banner: any failure is diagnosable from a screenshot.
+function showErr(msg){try{let b=document.getElementById("errBanner");
+if(!b){b=document.createElement("div");b.id="errBanner";
+b.style.cssText="position:fixed;left:10px;right:10px;bottom:calc(env(safe-area-inset-bottom) + 10px);z-index:9999;background:#5c1611;color:#ffd7d2;border:1px solid #ff453a;border-radius:12px;padding:10px 12px;font-size:.85rem;line-height:1.4;word-break:break-word";
+b.addEventListener("click",()=>b.remove());document.body.appendChild(b);}
+b.textContent="⚠ "+String(msg&&msg.message?msg.message:msg)+" (tap to dismiss)";}catch{}}
+window.addEventListener("error",e=>showErr(e.message||"script error"));
+window.addEventListener("unhandledrejection",e=>showErr(e.reason||"promise rejected"));
+// Home state — declared up front (0.11 bug: these were undeclared, and
+// under "use strict" homeFeed() threw on its first line, killing home).
+let ytResults=[], ytFilter="all", ytLastQuery="", currentObjectUrl=null;
 const escapeHtml=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const feedTimeout=ms=>{if(AbortSignal.timeout)return AbortSignal.timeout(ms);const c=new AbortController();setTimeout(()=>c.abort(),ms);return c.signal;};
+const feedTimeout=ms=>{try{if(typeof AbortSignal!=="undefined"&&AbortSignal.timeout)return AbortSignal.timeout(ms);}catch{}const c=new AbortController();setTimeout(()=>{try{c.abort();}catch{}},ms);return c.signal;};
 const PIPED_APIS=["https://pipedapi.ducks.party","https://api.piped.private.coffee"];
-async function pipedFetch(path){const grab=async base=>{const r=await fetch(base+path,{signal:feedTimeout(15000)});if(!r.ok)throw new Error("HTTP "+r.status);return r.json();};return Promise.any(PIPED_APIS.map(grab));}
+async function pipedFetch(path){const grab=async base=>{const r=await fetch(base+path,{signal:feedTimeout(15000)});if(!r.ok)throw new Error("HTTP "+r.status);return r.json();};if(Promise.any)return Promise.any(PIPED_APIS.map(grab));let lastErr;for(const b of PIPED_APIS){try{return await grab(b);}catch(e){lastErr=e;}}throw lastErr||new Error("piped unavailable");}
 const ytIdOf=u=>{const m=String(u||"").match(/(?:youtube\.com\/(?:watch\?v=|shorts\/|live\/|embed\/)|youtu\.be\/|youtube-nocookie\.com\/embed\/)([A-Za-z0-9_-]{6,})/);return m?m[1]:(/^[A-Za-z0-9_-]{11}$/.test(String(u||"").trim())?String(u).trim():null);};
 const fmtDur=sec=>{sec=Math.max(0,Math.floor(Number(sec)||0));const h=Math.floor(sec/3600),m=Math.floor(sec%3600/60),x=sec%60;return(h?h+":"+String(m).padStart(2,"0"):m)+":"+String(x).padStart(2,"0");};
 const fmtDate=v=>{if(v.uploadedLabel)return v.uploadedLabel;const t=Number(v.published);if(t>0){const d=new Date(t<1e12?t*1000:t);if(!isNaN(d))return d.toLocaleDateString(undefined,{month:"short",day:"numeric",year:"numeric"});}return "";};
@@ -136,7 +147,7 @@ const shuffleArr=a=>{for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.rando
 async function invSearch(q,sort,date){const r=await fetch(`https://yt.chocolatemoo53.com/api/v1/search?q=${encodeURIComponent(q)}&type=video&region=US&sort_by=${sort||"relevance"}${date?`&date=${date}`:""}&_=${Date.now()}`,{signal:feedTimeout(15000)});if(!r.ok)throw new Error("HTTP "+r.status);const d=await r.json();return(Array.isArray(d)?d:[]).filter(it=>it.videoId&&it.lengthSeconds!==0).map(mapInv);}
 async function homeFeed(){ytLastQuery="";$("ytStatus").textContent="Loading…";
 const queries=shuffleArr([...HOME_QUERIES]).slice(0,4);
-const jobs=queries.map((q,i)=>invSearch(q,"view_count",i===0?"today":"week").then(a=>a.slice(0,12)).catch(()=>[]));
+let homeErr=null;const jobs=queries.map((q,i)=>invSearch(q,"view_count",i===0?"today":"week").then(a=>a.slice(0,12)).catch(e=>{homeErr=e;return[];}));
 const pools=await Promise.all(jobs);
 // Interleave pools round-robin (organic mix), starting at a random pool each open
 const merged=[];const ids=new Set();const startAt=Math.floor(Math.random()*pools.length);
@@ -144,7 +155,7 @@ for(let row=0;merged.length<60;row++){let added=false;
 for(let k=0;k<pools.length;k++){const v=pools[(startAt+k)%pools.length][row];if(v&&!ids.has(v.id)){ids.add(v.id);merged.push(v);added=true;}}
 if(!added)break;}
 let items=merged.slice(0,30);
-if(!items.length){ytSearch("trending");return;}
+if(!items.length){$("ytStatus").textContent="Home feed failed"+(homeErr?": "+(homeErr.message||homeErr):"")+" — trying trending…";ytSearch("trending");return;}
 if(ytFilter==="short")items=items.filter(it=>it.duration>0&&it.duration<240);
 if(ytFilter==="long")items=items.filter(it=>it.duration>=1200);
 if(ytFilter==="live")items=items.filter(it=>!it.duration);
@@ -167,8 +178,11 @@ if(ytFilter==="live")items=items.filter(it=>!it.duration);
 if(ytFilter==="views")items.sort((a,b)=>(b.views||0)-(a.views||0));
 renderYtResults(items);
 $("ytStatus").textContent=q?`${items.length} results for “${q}”`:`🔥 Trending • ${items.length} videos`;
-}catch(e){console.warn(e);$("ytStatus").textContent="Couldn't reach YouTube search. Try again, or paste a video link.";}}
+}catch(e){console.warn(e);$("ytStatus").textContent="Couldn't reach YouTube search ("+(e&&e.message?e.message:e)+"). Try again, or paste a video link.";showErr(e);}}
 
+
+// HOME FIRST: kick the feed off now, independently of all player init below.
+try{const _hp=homeFeed();if(_hp&&_hp.catch)_hp.catch(e=>{showErr(e);try{$("ytStatus").textContent="Home feed failed: "+(e&&e.message?e.message:e);}catch{}});}catch(e){showErr(e);}
 
 // Player state (Feed declarations, same names/semantics)
 let dashPlayer = null, dashLibPromise = null, ytPlayToken = 0;
@@ -233,7 +247,7 @@ function artworkList() {
   return src ? ["96x96", "192x192", "256x256", "512x512"].map(sizes => ({ src, sizes, type })) : [];
 }
 function updateMediaSessionMetadata() {
-  if (!("mediaSession" in navigator)) return;
+  if (!("mediaSession" in navigator) || typeof MediaMetadata==="undefined") return;
   try {
     navigator.mediaSession.metadata = new MediaMetadata({
       title: currentTrackTitle || "789",
@@ -295,7 +309,7 @@ function getMediaEl(kind) {
   m.addEventListener("loadedmetadata", () => {
     if (m._posKey && m._restoredFor !== m._srcKey) {
       m._restoredFor = m._srcKey;
-      const s = Number(localStorage.getItem("789pos::" + m._posKey));
+      let s = 0; try { s = Number(localStorage.getItem("789pos::" + m._posKey)); } catch {}
       if (s > 5 && s < (m.duration || Infinity) - 10) { try { m.currentTime = s; } catch {} }
     }
     updateMediaSessionState();
@@ -406,7 +420,7 @@ function goFullscreen() {
   }
   try { if (box.classList.contains("rotated")) screen.orientation?.lock?.("landscape").catch(() => {}); else screen.orientation?.unlock?.(); } catch {}
 }
-$("fsExit").addEventListener("click", exitForceFs);
+try{$("fsExit").addEventListener("click", exitForceFs);}catch(e){showErr(e);}
 let forceFsHideTimer = 0;
 function pokeForceFsControls() {
   const box = $("forceFs");
@@ -436,15 +450,15 @@ function forceFsScrubPreview(e) { const m = forceFsVideo(); const f = forceFsScr
   $("fsScrub").value = Math.round(f * 1000);
   if (m && isFinite(m.duration) && m.duration) $("fsCur").textContent = fmtClock(m.duration * f);
   pokeForceFsControls(); return f; }
-$("fsScrubRow").addEventListener("pointerdown", (e) => { e.preventDefault(); forceFsScrubbing = true;
+try{$("fsScrubRow").addEventListener("pointerdown", (e) => { e.preventDefault(); forceFsScrubbing = true;
   try { $("fsScrubRow").setPointerCapture(e.pointerId); } catch {} forceFsScrubPreview(e); });
 $("fsScrubRow").addEventListener("pointermove", (e) => { if (forceFsScrubbing) forceFsScrubPreview(e); });
 const forceFsScrubEnd = (e) => { if (!forceFsScrubbing) return; const f = forceFsScrubPreview(e); const m = forceFsVideo();
   if (m && isFinite(m.duration) && m.duration) m.currentTime = m.duration * f;
   forceFsScrubbing = false; syncForceFsScrub(); pokeForceFsControls(); };
 $("fsScrubRow").addEventListener("pointerup", forceFsScrubEnd);
-$("fsScrubRow").addEventListener("pointercancel", () => { forceFsScrubbing = false; syncForceFsScrub(); });
-$("forceFs").addEventListener("click", (e) => {
+$("fsScrubRow").addEventListener("pointercancel", () => { forceFsScrubbing = false; syncForceFsScrub(); });}catch(e){showErr(e);}
+try{$("forceFs").addEventListener("click", (e) => {
   if (e.target.closest("button") || e.target.closest("#fsScrubRow")) return;
   const box = $("forceFs");
   if (forceFsTapTimer) { // second tap within 250ms = double-tap seek
@@ -462,13 +476,14 @@ $("forceFs").addEventListener("click", (e) => {
     else pokeForceFsControls();
   }, 250);
 });
-window.addEventListener("resize", () => {
+}catch(e){showErr(e);}
+try{window.addEventListener("resize", () => {
   const box = $("forceFs");
   if (box.classList.contains("open")) applyForceFsOrientation();
 });
 window.addEventListener("orientationchange", () => {
   if ($("forceFs").classList.contains("open")) setTimeout(applyForceFsOrientation, 60);
-});
+});}catch(e){showErr(e);}
 const fmtClock = (sec) => {
   if (!isFinite(sec) || sec < 0) return "—";
   const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s2 = Math.floor(sec % 60);
@@ -680,16 +695,17 @@ setInterval(() => {
     $("scrub").value = Math.round((m.currentTime / m.duration) * 1000);
   if ($("player").classList.contains("open")) syncVidControls();
 }, 500);
-$("scrub").addEventListener("input", (e) => {
+try{$("scrub").addEventListener("input", (e) => {
   const m = currentMedia(); if (!m || !isFinite(m.duration) || usingEmbed) return;
   m.currentTime = (Number(e.target.value) / 1000) * m.duration;
   $("tCur").textContent = fmtClock(m.currentTime);
 });
-$("speedBtn").addEventListener("click", () => {
+}catch(e){showErr(e);}
+try{$("speedBtn").addEventListener("click", () => {
   const steps = [0.75, 1, 1.25, 1.5, 1.75, 2];
   settings.speed = steps[(steps.indexOf(settings.speed || 1) + 1) % steps.length];
   saveSettings(); const m = currentMedia(); if (m && currentKind === "video") m.playbackRate = settings.speed || 1; $("speedBtn").textContent = "⏩ " + (settings.speed || 1) + "×";
-});
+});}catch(e){showErr(e);}
 
 // ---- 789 chrome glue (Feed logic above; only ids/UI differ) ----
 let activeItem = null, activeOfflineKey = null, activeFiles = [], usingEmbed = false;
@@ -719,6 +735,7 @@ $("ytTrending").addEventListener("click", () => ytSearch(""));
 $("ytFilterChips").addEventListener("click", e => { const b = e.target.closest("[data-yf]"); if (!b) return;
   [...$("ytFilterChips").querySelectorAll("[data-yf]")].forEach(c => c.classList.toggle("active", c === b));
   ytFilter = b.dataset.yf; ytSearch(ytLastQuery); });
+try{
 $("closeBtn").addEventListener("click", closeModal);
 $("closeBtn").addEventListener("touchend", e => { e.preventDefault(); e.stopPropagation(); closeModal(); }, { passive: false });
 $("fsExit").addEventListener("touchend", e => { e.preventDefault(); e.stopPropagation(); exitForceFs(); }, { passive: false });
@@ -743,11 +760,18 @@ $("backBtn").addEventListener("click", () => { const m = currentMedia(); if (m &
 $("fwdBtn").addEventListener("click", () => { const m = currentMedia(); if (m && !usingEmbed) m.currentTime = Math.min(m.duration || Infinity, m.currentTime + 15); });
 document.addEventListener("visibilitychange", () => { const m = currentMedia(); if (m) savePos(m); });
 window.addEventListener("pagehide", () => { const m = currentMedia(); if (m) savePos(m); });
-applyAspect(); setupMediaSessionHandlers(); ytSearch("");
+}catch(e){showErr(e);}
+try{applyAspect();}catch(e){showErr(e);}
+try{setupMediaSessionHandlers();}catch(e){showErr(e);}
 if ("serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
-  let reloaded = false;
-  navigator.serviceWorker.addEventListener("controllerchange", () => { if (reloaded || $("player").classList.contains("open")) return; reloaded = true; location.reload(); });
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    try{
+      if (sessionStorage.getItem("789swReloaded")) return; // once per session, never loop
+      if ($("player").classList.contains("open")) return;
+      sessionStorage.setItem("789swReloaded","1"); location.reload();
+    }catch{}
+  });
   window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js").then(r => r.update()).catch(() => {}));
 }
 
-</script><div style="position:fixed;top:calc(env(safe-area-inset-top) + 8px);right:12px;z-index:40;font-size:12px;color:#888;font-weight:600;pointer-events:none">0.11</div></body></html>
+</script><div style="position:fixed;top:calc(env(safe-area-inset-top) + 8px);right:12px;z-index:40;font-size:12px;color:#888;font-weight:600;pointer-events:none">0.12</div></body></html>
