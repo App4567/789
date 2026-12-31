@@ -50,17 +50,20 @@ footer{color:#48484a;text-align:center;margin-top:36px;font-size:.85rem}
 #forceFs.rotated #forceInner{width:100dvh;height:100dvw;transform:translate(-50%,-50%) rotate(90deg)}
 #forceFs:not(.rotated) #forceInner{width:100dvw;height:100dvh;transform:translate(-50%,-50%)}
 #forceInner video,#forceInner iframe{width:100%;height:100%;object-fit:contain;background:#000;border:0;display:block}
+#forceFs.portrait-video #forceInner{width:100dvw;height:100dvh;transform:translate(-50%,-50%)}
+#forceFs.portrait-video video{object-fit:contain}
+#forceFs.fs-fill video{object-fit:cover}
 #fsExit{position:absolute;top:calc(env(safe-area-inset-top) + 12px);left:14px;z-index:2;width:52px;height:52px;border-radius:50%;background:rgba(0,0,0,.55);font-size:1.15rem}
 #fsExit{opacity:0;pointer-events:none;transition:opacity .25s}
 #forceFs.show-controls #fsExit{opacity:1;pointer-events:auto}
 #fsSeekFlash{position:absolute;top:50%;transform:translateY(-50%);z-index:3;padding:.7rem 1.1rem;border-radius:999px;background:rgba(0,0,0,.6);color:#fff;font-size:1.3rem;font-weight:700;opacity:0;pointer-events:none;transition:opacity .18s}
 #fsSeekFlash.show{opacity:1}
-#fsScrubRow{position:absolute;left:16px;right:16px;bottom:calc(env(safe-area-inset-bottom) + 24px);z-index:2;display:flex;align-items:center;gap:.7rem;color:#2fd68a;font-variant-numeric:tabular-nums;font-weight:700;opacity:0;pointer-events:none;transition:opacity .25s}
+#fsScrubRow{position:absolute;left:20px;right:20px;bottom:calc(env(safe-area-inset-bottom) + 34px);padding:0 2px;box-sizing:border-box;z-index:2;display:flex;align-items:center;gap:.7rem;color:#2fd68a;font-variant-numeric:tabular-nums;font-weight:700;opacity:0;pointer-events:none;transition:opacity .25s}
 #forceFs.show-controls #fsScrubRow{opacity:1}
 #forceFs.show-controls #fsScrub{pointer-events:auto}
 #fsScrub{flex:1;height:52px;margin:0;-webkit-appearance:none;appearance:none;background:transparent;touch-action:none}
 #fsScrub::-webkit-slider-runnable-track{height:5px;background:rgba(47,214,138,.4);border-radius:3px}
-#fsScrub::-webkit-slider-thumb{-webkit-appearance:none;width:24px;height:36px;margin-top:-15.5px;border-radius:6px;background:#2fd68a}
+#fsScrub::-webkit-slider-thumb{-webkit-appearance:none;width:18px;height:28px;margin-top:-11.5px;border-radius:6px;background:#2fd68a}
 </style></head><body>
 <h1>7<span>8</span>9</h1>
 <form id="ytSearchForm"><input id="ytQuery" type="search" placeholder="Search YouTube, or paste a link…" autocomplete="off"><button type="submit">Search</button></form>
@@ -75,7 +78,7 @@ footer{color:#48484a;text-align:center;margin-top:36px;font-size:.85rem}
 </div>
 <div id="ytStatus">Loading trending…</div>
 <div id="ytResults"></div>
-<footer>789 0.5</footer>
+<footer>789 0.6</footer>
 <div id="player">
 <button id="closeBtn" type="button">✕ Close</button>
 <div id="stage" class="aspect-original"></div>
@@ -279,12 +282,24 @@ if(!fsScrubbing&&isFinite(m.duration)&&m.duration)$("fsScrub").value=Math.round(
 $("fsCur").textContent=fmtDur(m.currentTime||0);$("fsDur").textContent=fmtDur(isFinite(m.duration)?m.duration:0);}
 function flashFsSeek(txt,fwd){const f=$("fsSeekFlash");f.textContent=txt;f.style.left=fwd?"auto":"12%";f.style.right=fwd?"12%":"auto";
 f.classList.add("show");clearTimeout(fsFlashTimer);fsFlashTimer=setTimeout(()=>f.classList.remove("show"),650);}
+function fsIsPortrait(el){if(!el)return false;
+if(el.tagName==="VIDEO"&&el.videoWidth&&el.videoHeight)return el.videoWidth<el.videoHeight*1.05;
+if(el.tagName==="IFRAME")return /shorts\//i.test(((current&&current.title)||"")+" "+(el.src||""));
+return false;}
+function applyFsOrientation(el){const box=$("forceFs");el=el||$("forceInner").firstElementChild;if(!el)return;
+const portrait=fsIsPortrait(el);
+box.classList.toggle("portrait-video",portrait);
+box.classList.toggle("rotated",!portrait&&window.innerHeight>window.innerWidth);
+box.classList.toggle("fs-fill",portrait&&ASPECTS[aspectIdx][0]==="fill");}
+window.addEventListener("resize",()=>{if($("forceFs").classList.contains("open"))applyFsOrientation();});
+window.addEventListener("orientationchange",()=>{if($("forceFs").classList.contains("open"))setTimeout(applyFsOrientation,60);});
 function exitFs(){const box=$("forceFs"),inner=$("forceInner");const el=inner.firstElementChild;
-if(el&&fsHome)fsHome.appendChild(el);fsHome=null;box.classList.remove("open","rotated","show-controls");
+if(el&&fsHome)fsHome.appendChild(el);fsHome=null;box.classList.remove("open","rotated","show-controls","portrait-video","fs-fill");
 clearTimeout(fsHideTimer);clearTimeout(fsTapTimer);clearTimeout(fsFlashTimer);clearInterval(fsSyncTimer);fsSyncTimer=0;fsTapTimer=0;}
 $("fsBtn").addEventListener("click",()=>{const stage=$("stage");const el=stage.querySelector("video,iframe");if(!el)return;
 const box=$("forceFs"),inner=$("forceInner");fsHome=stage;inner.innerHTML="";inner.appendChild(el);
-box.classList.toggle("rotated",window.innerHeight>window.innerWidth);box.classList.add("open");
+applyFsOrientation(el);box.classList.add("open");
+if(el.tagName==="VIDEO"&&!el.dataset.fsOrientBound){el.dataset.fsOrientBound="1";["loadedmetadata","loadeddata","resize"].forEach(ev=>el.addEventListener(ev,()=>{if(box.classList.contains("open"))applyFsOrientation(el);}));}
 pokeFsControls();syncFsScrub();clearInterval(fsSyncTimer);fsSyncTimer=setInterval(syncFsScrub,500);});
 $("fsExit").addEventListener("click",exitFs);
 $("fsScrub").addEventListener("input",e=>{fsScrubbing=true;const m=fsVideo();
@@ -308,4 +323,4 @@ applyAspect();updateSpeedBtn();ytSearch("");
 if("serviceWorker" in navigator&&/^https?:$/.test(location.protocol)){
 let reloaded=false;navigator.serviceWorker.addEventListener("controllerchange",()=>{if(reloaded)return;reloaded=true;location.reload();});
 window.addEventListener("load",()=>navigator.serviceWorker.register("./sw.js").then(r=>r.update()).catch(()=>{}));}
-</script><div style="position:fixed;top:calc(env(safe-area-inset-top) + 8px);right:12px;z-index:50;font-size:12px;color:#888;font-weight:600;pointer-events:none">0.5</div></body></html>
+</script><div style="position:fixed;top:calc(env(safe-area-inset-top) + 8px);right:12px;z-index:50;font-size:12px;color:#888;font-weight:600;pointer-events:none">0.6</div></body></html>
