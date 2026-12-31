@@ -89,7 +89,7 @@ video::-webkit-media-controls,video::-webkit-media-controls-enclosure,video::-we
 </div>
 <div id="ytStatus">Loading trending…</div>
 <div id="ytResults"></div>
-<footer>789 0.12</footer>
+<footer>789 0.13</footer>
 <div id="player" class="is-video">
 <button id="closeBtn" type="button">✕ Close</button>
 <div id="stage" class="aspect-original"></div>
@@ -300,7 +300,7 @@ function getMediaEl(kind) {
   if (kind === "video") m.playsInline = true;
   let lastSave = 0;
   m.addEventListener("play", () => { setPlaying(true); updateMediaSessionState(); });
-  m.addEventListener("playing", () => { setPlaying(true); updateMediaSessionState(); });
+  m.addEventListener("playing", () => { m._hasPlayed = true; m._tapToPlay = false; setPlaying(true); updateMediaSessionState(); });
   m.addEventListener("pause", () => { setPlaying(false); savePos(m); updateMediaSessionState(); });
   m.addEventListener("timeupdate", () => { if (currentKind === "video" && m.playbackRate !== (settings.speed || 1)) m.playbackRate = settings.speed || 1;
     const n = Date.now();
@@ -316,7 +316,7 @@ function getMediaEl(kind) {
   });
   m.addEventListener("seeked", () => { savePos(m); updateMediaSessionState(); });
   m.addEventListener("ratechange", updateMediaSessionState);
-  m.addEventListener("waiting", () => { if (!m.paused) setLcd("BUFFERING…"); });
+  m.addEventListener("waiting", () => { if (!m.paused) setLcd(m._hasPlayed ? "BUFFERING…" : "🎧 LOADING AUDIO…"); });
     m.addEventListener("ended", () => {
   setPlaying(false);
   if (m._posKey) { try { localStorage.removeItem("789pos::" + m._posKey); } catch {} m._posKey = null; }
@@ -362,13 +362,13 @@ function mountMedia({ kind, src, label, poster, note, posKey, trackTitle, artist
   if (m.srcObject) { try { m.srcObject = null; } catch {} }
   m._errorFor = null;
   m._posKey = posKey || null;
-  m._autoAdvance = !!auto; m._userPaused = false; m._retryN = 0; m.preload = kind === "video" ? "auto" : "metadata";
+  m._autoAdvance = !!auto; m._userPaused = false; m._retryN = 0; m._hasPlayed = false; m._tapToPlay = false; m.loop = false; m.preload = "auto";
   if (kind !== "audio") m.poster = poster || "";
   if (m._srcKey !== src) { m._srcKey = src; m.src = src; }
   else if (m.ended) { try { m.currentTime = 0; } catch {} }
   updateMediaSessionMetadata(); updateMediaSessionState();
   const pr = m.play();
-  if (pr && pr.catch) pr.catch(() => { setPlaying(false); setLcd("TAP ▶ TO PLAY"); updateMediaSessionState(); });
+  if (pr && pr.catch) pr.catch((e) => { setPlaying(false); if (e && e.name === "NotAllowedError") { m._tapToPlay = true; setLcd("🎧 TAP ▶ TO PLAY AUDIO"); } else setLcd("TAP ▶ TO PLAY"); updateMediaSessionState(); });
   return m;
 }
 let forceFsHome = null;
@@ -527,9 +527,15 @@ async function ytStreamData(id) {
     if (r.ok) {
       const d = await r.json();
       out.thumb = (d.videoThumbnails || []).find(t => t.quality === "medium")?.url || "";
-      (d.adaptiveFormats || []).filter(f => f.url && /^audio\//.test(f.type || ""))
-        .sort(sortAudio)
-        .forEach(f => { if (!out.audio.includes(f.url)) out.audio.push(f.url); });
+      const af = (d.adaptiveFormats || []).filter(f => f.url && /^audio\//.test(f.type || "")).sort(sortAudio);
+      const mp4a = af.filter(f => /mp4/.test(f.type || ""));
+      const picks = [];
+      if (mp4a[0]) picks.push(mp4a[0].url);
+      else if (af[0]) picks.push(af[0].url);
+      picks.push(`https://yt.chocolatemoo53.com/latest_version?id=${encodeURIComponent(id)}&itag=140&local=true`);
+      const low = mp4a[mp4a.length - 1];
+      if (low) picks.push(low.url);
+      picks.forEach(u => { if (!out.audio.includes(u)) out.audio.push(u); });
       out.hls = d.hlsUrl || "";
       (d.formatStreams || []).filter(f => f.url)
         .sort((a, b) => (parseInt(b.resolution) || 0) - (parseInt(a.resolution) || 0))
@@ -546,7 +552,7 @@ async function ytStreamData(id) {
       out.hls = out.hls || d.hls || "";
       (d.audioStreams || []).filter(a => a.url)
         .sort((a, b) => (b.bitrate || 0) - (a.bitrate || 0))
-        .forEach(a => { if (!out.audio.includes(a.url)) out.audio.push(a.url); });
+        .forEach((a, i, arr) => { if ((i === 0 || i === arr.length - 1) && !out.audio.includes(a.url)) out.audio.push(a.url); });
       if (out.audio.length && out.hls) break;
     } catch {}
   }
@@ -556,9 +562,13 @@ async function ytStreamData(id) {
       if (r.ok) {
         const d = await r.json();
         out.thumb = out.thumb || (d.videoThumbnails || []).find(t => t.quality === "medium")?.url || "";
-        (d.adaptiveFormats || []).filter(f => f.url && /^audio\//.test(f.type || ""))
-          .sort(sortAudio)
-          .forEach(f => { if (!out.audio.includes(f.url)) out.audio.push(f.url); });
+        const af2 = (d.adaptiveFormats || []).filter(f => f.url && /^audio\//.test(f.type || "")).sort(sortAudio);
+        const mp4a2 = af2.filter(f => /mp4/.test(f.type || ""));
+        const picks2 = [];
+        if (mp4a2[0]) picks2.push(mp4a2[0].url); else if (af2[0]) picks2.push(af2[0].url);
+        picks2.push(`https://yt.chocolatemoo53.com/latest_version?id=${encodeURIComponent(id)}&itag=140&local=true`);
+        const low2 = mp4a2[mp4a2.length - 1]; if (low2) picks2.push(low2.url);
+        picks2.forEach(u => { if (!out.audio.includes(u)) out.audio.push(u); });
         out.hls = out.hls || d.hlsUrl || "";
       }
     } catch {}
@@ -571,7 +581,15 @@ async function listenYt(v) {
   // allows the later async play() (lock-screen Listen), and save the
   // Watch position so audio resumes where video left off.
   try { const cm = currentMedia(); if (cm) savePos(cm); } catch {}
-  try { const ae = getMediaEl("audio"); if (!ae.isConnected) document.body.appendChild(ae); if (!ae.getAttribute("src")) ae.src = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA="; const pp = ae.play(); if (pp && pp.catch) pp.catch(() => {}); } catch {}
+  try { const ae = getMediaEl("audio"); if (!ae.isConnected) document.body.appendChild(ae);
+    if (!window._789PrimeUrl) { const sr = 8000, n = sr, buf = new ArrayBuffer(44 + n * 2), dv = new DataView(buf);
+      const ws = (o, s) => { for (let i = 0; i < s.length; i++) dv.setUint8(o + i, s.charCodeAt(i)); };
+      ws(0, "RIFF"); dv.setUint32(4, 36 + n * 2, true); ws(8, "WAVEfmt "); dv.setUint32(16, 16, true);
+      dv.setUint16(20, 1, true); dv.setUint16(22, 1, true); dv.setUint32(24, sr, true); dv.setUint32(28, sr * 2, true);
+      dv.setUint16(32, 2, true); dv.setUint16(34, 16, true); ws(36, "data"); dv.setUint32(40, n * 2, true);
+      window._789PrimeUrl = URL.createObjectURL(new Blob([buf], { type: "audio/wav" })); }
+    ae.loop = true; ae._srcKey = null; ae.src = window._789PrimeUrl;
+    const pp = ae.play(); if (pp && pp.catch) pp.catch(() => {}); } catch {}
   killDash();
   activeItem = item; activeOfflineKey = null; activeFiles = [];
   prepOnlineModal(item, `🎧 YouTube audio • ${v.uploaderName || ""}`);
@@ -598,8 +616,10 @@ async function listenYt(v) {
       posKey: "yt:" + v.id, trackTitle: v.title || "", artist: v.uploaderName || "YouTube",
       artwork: data.thumb || v.thumbnail || ""
     });
-    setLcd("🎧 YOUTUBE AUDIO");
+    setLcd("🎧 LOADING AUDIO…");
+    let errDone = false;
     const onErr = () => {
+      if (errDone) return; errDone = true;
       el.removeEventListener("error", onErr);
       if (attempt < candidates.length && activeItem === item) { setLcd("🎧 TRYING ANOTHER STREAM…"); tryNext(); }
       else if (activeItem === item) {
@@ -610,9 +630,12 @@ async function listenYt(v) {
     };
     el.addEventListener("error", onErr);
     const stall = setTimeout(() => {
-      if (activeItem === item && el.readyState < 3 && el.currentTime < 1) onErr();
-    }, 8000);
-    el.addEventListener("playing", () => clearTimeout(stall), { once: true });
+      if (activeItem !== item || el._tapToPlay) return;
+      if (el.paused) { onErr(); return; }
+      const t1 = el.currentTime || 0;
+      setTimeout(() => { if (activeItem === item && !el._tapToPlay && (el.paused || (el.currentTime || 0) <= t1 + 0.1)) onErr(); }, 1000);
+    }, 7000);
+    el.addEventListener("playing", () => { clearTimeout(stall); if (activeItem === item) setLcd("🎧 YOUTUBE AUDIO"); }, { once: true });
   };
   tryNext();
   setModeBtn("▶ Watch", () => streamYt(v));
@@ -774,4 +797,4 @@ if ("serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
   window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js").then(r => r.update()).catch(() => {}));
 }
 
-</script><div style="position:fixed;top:calc(env(safe-area-inset-top) + 8px);right:12px;z-index:40;font-size:12px;color:#888;font-weight:600;pointer-events:none">0.12</div></body></html>
+</script><div style="position:fixed;top:calc(env(safe-area-inset-top) + 8px);right:12px;z-index:40;font-size:12px;color:#888;font-weight:600;pointer-events:none">0.13</div></body></html>
