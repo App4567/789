@@ -89,7 +89,7 @@ video::-webkit-media-controls,video::-webkit-media-controls-enclosure,video::-we
 </div>
 <div id="ytStatus">Loading trending…</div>
 <div id="ytResults"></div>
-<footer>789 0.13</footer>
+<footer>789 0.14</footer>
 <div id="player" class="is-video">
 <button id="closeBtn" type="button">✕ Close</button>
 <div id="stage" class="aspect-original"></div>
@@ -185,7 +185,7 @@ $("ytStatus").textContent=q?`${items.length} results for “${q}”`:`🔥 Trend
 try{const _hp=homeFeed();if(_hp&&_hp.catch)_hp.catch(e=>{showErr(e);try{$("ytStatus").textContent="Home feed failed: "+(e&&e.message?e.message:e);}catch{}});}catch(e){showErr(e);}
 
 // Player state (Feed declarations, same names/semantics)
-let dashPlayer = null, dashLibPromise = null, ytPlayToken = 0;
+let dashPlayer = null, dashLibPromise = null, ytPlayToken = 0, dashStallTimer = null;
 
 let playerHist = false, suppressPop = false;
 function pushPlayerHist() {
@@ -208,7 +208,7 @@ function loadDashLib() {
   });
   return dashLibPromise;
 }
-function killDash() { if (dashPlayer) { try { dashPlayer.reset(); } catch {} dashPlayer = null; }
+function killDash() { if (dashStallTimer) { clearInterval(dashStallTimer); dashStallTimer = null; } if (dashPlayer) { try { dashPlayer.reset(); } catch {} dashPlayer = null; }
   // dash.js/Managed Media Source may leave el.srcObject set; srcObject
   // takes precedence over the src attribute, so a later Archive/native
   // mount would silently keep the dead MSE source and never play.
@@ -677,10 +677,31 @@ async function streamYt(v) {
   const watchdog = setTimeout(() => {
     if (token === ytPlayToken && activeItem === item && (el.readyState < 3 || el.videoWidth === 0)) fallback();
   }, 8000);
+  // Freeze recovery (Feed v121): picture can stall in the first seconds
+  // while audio continues (video segment/ABR stall). If currentTime stops
+  // advancing for ~3s while supposedly playing, downgrade quality
+  // and nudge; a second freeze falls back to the nocookie embed.
+  const startDashStallMonitor = () => {
+    if (dashStallTimer) clearInterval(dashStallTimer);
+    let lastT = el.currentTime || 0, frozen = 0, recoveries = 0;
+    dashStallTimer = setInterval(() => {
+      if (token !== ytPlayToken || activeItem !== item || usingEmbed) { clearInterval(dashStallTimer); dashStallTimer = null; return; }
+      if (el.paused || el.ended || el._userPaused) { frozen = 0; lastT = el.currentTime || 0; return; }
+      const t = el.currentTime || 0;
+      if (t > lastT + 0.25 && el.readyState >= 2) frozen = 0; else frozen++;
+      lastT = t;
+      if (frozen < 3) return;
+      frozen = 0; recoveries++;
+      if (recoveries >= 2) { fallback(); return; }
+      try { if (dashPlayer) { dashPlayer.updateSettings({ streaming: { abr: { maxBitrate: { video: 800000 } } } }); if (dashPlayer.setQualityFor) dashPlayer.setQualityFor("video", 0, true); } } catch {}
+      try { if (isFinite(el.duration) && el.duration > 0) el.currentTime = Math.min(el.duration - 0.1, t + 0.1); } catch {}
+      try { const pr = el.play(); if (pr && pr.catch) pr.catch(() => {}); } catch {}
+    }, 1000);
+  };
   el.addEventListener("playing", () => {
     setTimeout(() => {
       if (token !== ytPlayToken || activeItem !== item) return;
-      if (el.videoWidth > 0) { clearTimeout(watchdog); setLcd("▶ WATCH • NO ADS"); }
+      if (el.videoWidth > 0) { clearTimeout(watchdog); setLcd("▶ WATCH • NO ADS"); startDashStallMonitor(); }
       else fallback();
     }, 600);
   }, { once: true });
@@ -688,7 +709,11 @@ async function streamYt(v) {
     await loadDashLib();
     if (token !== ytPlayToken || activeItem !== item) { clearTimeout(watchdog); return; }
     dashPlayer = dashjs.MediaPlayer().create();
-    dashPlayer.updateSettings({ streaming: { abr: { maxBitrate: { video: 2500000 }, initialBitrate: { video: 800 } }, buffer: { bufferTimeAtTopQuality: 12, bufferTimeAtTopQualityLongForm: 20, initialBufferLevel: 4 }, retryAttempts: { MPD: 1, MediaSegment: 2 } }, debug: { logLevel: dashjs.Debug.LOG_LEVEL_NONE } });
+    // Conservative ABR for iOS Managed Media Source + companion-proxy
+    // segments (Feed v121): start low, cap ~720p, no fast-switch. Aggressive
+    // upswitching in the first seconds could stall the video track
+    // (frozen picture) while audio kept playing.
+    dashPlayer.updateSettings({ streaming: { abr: { maxBitrate: { video: 1500000 }, initialBitrate: { video: 500 }, limitBitrateByPortal: true }, buffer: { bufferTimeAtTopQuality: 20, bufferTimeAtTopQualityLongForm: 30, initialBufferLevel: 6, stableBufferTime: 12, bufferToKeep: 20, fastSwitchEnabled: false }, gaps: { jumpGaps: true, jumpLargeGaps: true, smallGapLimit: 1.5 }, retryAttempts: { MPD: 2, MediaSegment: 3, InitializationSegment: 2 } }, debug: { logLevel: dashjs.Debug.LOG_LEVEL_NONE } });
     dashPlayer.on(dashjs.MediaPlayer.events.ERROR, fallback);
     dashPlayer.initialize(el, `https://yt.chocolatemoo53.com/api/manifest/dash/id/${encodeURIComponent(v.id)}?local=true`, true);
     el.playbackRate = settings.speed || 1;
@@ -700,6 +725,9 @@ function applyAspect() {
   const label = (ASPECTS.find(([k]) => k === settings.aspect) || ASPECTS[0])[1];
   $("aspectBtn").textContent = "📐 " + label;
 }
+// Aspect is per-video only (matches Feed): every new video starts at
+// Original; changing it during that video works but is never persisted.
+function resetAspect() { settings.aspect = "original"; applyAspect(); }
 function syncVidControls() {
   if (!$("player").classList.contains("open")) return;
   $("speedBtn").textContent = "⏩ " + (settings.speed || 1) + "×";
@@ -735,17 +763,17 @@ let activeItem = null, activeOfflineKey = null, activeFiles = [], usingEmbed = f
 let settings = { speed: 1, aspect: "original", loop: false, autoNext: false };
 try { const s = JSON.parse(localStorage.getItem("789Settings") || "{}");
   if (s.speed) settings.speed = s.speed;
-  if (s.aspect) settings.aspect = s.aspect;
-  else if (Number.isInteger(s.aspectIdx)) settings.aspect = ["original","fill","stretch","43","square","portrait"][Math.min(s.aspectIdx,5)];
+  settings.aspect = "original"; // stored aspect/aspectIdx ignored: per-video only
 } catch {}
-function saveSettings() { try { localStorage.setItem("789Settings", JSON.stringify({ speed: settings.speed, aspect: settings.aspect })); } catch {} }
+try { saveSettings(); } catch {} // drop any previously stored aspect for good
+function saveSettings() { try { localStorage.setItem("789Settings", JSON.stringify({ speed: settings.speed })); } catch {} }
 const titleOf = (item) => Array.isArray(item.title) ? item.title[0] : (item.title || item.identifier);
 let modeAction = null;
 function setModeBtn(label, fn) { $("modeBtn").textContent = label; modeAction = fn; }
 // Feed prepOnlineModal, adapted to 789 chrome: token++/killDash, open sheet,
 // deliberately do NOT stop current track until new src replaces it.
 function prepOnlineModal(item, metaText) {
-  ytPlayToken++; killDash();
+  ytPlayToken++; killDash(); resetAspect();
   $("formatWarning").style.display = "none";
   if (usingEmbed) { $("stage").innerHTML = ""; usingEmbed = false; currentKind = null; }
   $("playerTitle").textContent = titleOf(item); $("playerSub").textContent = metaText;
@@ -777,7 +805,7 @@ $("fsBtn").addEventListener("click", goFullscreen);
 $("aspectBtn").addEventListener("click", () => {
   const i = ASPECTS.findIndex(([k]) => k === settings.aspect);
   settings.aspect = ASPECTS[(i + 1) % ASPECTS.length][0];
-  saveSettings(); applyAspect();
+  applyAspect(); // per-video only: deliberately not saved
 });
 $("backBtn").addEventListener("click", () => { const m = currentMedia(); if (m && !usingEmbed) m.currentTime = Math.max(0, m.currentTime - 15); });
 $("fwdBtn").addEventListener("click", () => { const m = currentMedia(); if (m && !usingEmbed) m.currentTime = Math.min(m.duration || Infinity, m.currentTime + 15); });
@@ -797,4 +825,4 @@ if ("serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
   window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js").then(r => r.update()).catch(() => {}));
 }
 
-</script><div style="position:fixed;top:calc(env(safe-area-inset-top) + 8px);right:12px;z-index:40;font-size:12px;color:#888;font-weight:600;pointer-events:none">0.13</div></body></html>
+</script><div style="position:fixed;top:calc(env(safe-area-inset-top) + 8px);right:12px;z-index:40;font-size:12px;color:#888;font-weight:600;pointer-events:none">0.14</div></body></html>
