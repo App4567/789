@@ -84,7 +84,7 @@ footer{color:#48484a;text-align:center;margin-top:36px;font-size:.85rem}
 </div>
 <div id="ytStatus">Loading trending…</div>
 <div id="ytResults"></div>
-<footer>789 0.9</footer>
+<footer>789 0.10</footer>
 <div id="player">
 <button id="closeBtn" type="button">✕ Close</button>
 <div id="stage" class="aspect-original"></div>
@@ -214,18 +214,18 @@ on("seekforward",d=>{const m=mediaEl();m.currentTime=Math.min(m.duration||Infini
 on("seekto",d=>{const m=mediaEl();if(!m||!d||d.seekTime==null)return;if(d.fastSeek&&m.fastSeek)m.fastSeek(d.seekTime);else m.currentTime=d.seekTime;});}
 function clearMediaSession(){if(!("mediaSession" in navigator))return;
 try{navigator.mediaSession.metadata=null;navigator.mediaSession.playbackState="none";}catch{}}
-let watchWatchdog=0,listenCleanup=null,suppressPop=false,watchState=null,listenFailed=false;
+let watchWatchdog=0,listenCleanup=null,suppressPop=false,watchState=null,listenFailed=false,silentUrl="";
 function clearSwitchTimers(){clearTimeout(watchWatchdog);watchWatchdog=0;if(listenCleanup){try{listenCleanup();}catch{}listenCleanup=null;}}
 function stopPlayback(){playToken++;clearSwitchTimers();watchState=null;
 [videoEl,audioEl].forEach(m=>{try{savePos(m);
-try{m.pause();m.srcObject=null;m.removeAttribute("src");m.load();}catch{}
+try{m.pause();m.loop=false;m.srcObject=null;m.removeAttribute("src");m.load();}catch{}
 m._posKey=null;m._srcKey=null;m._errorFor=null;m._restoredFor=null;
 m.removeAttribute("poster");m.style.cssText="position:absolute;width:1px;height:1px;opacity:0;pointer-events:none";
 document.body.appendChild(m);}catch{}});
 try{killDash();}catch{}
 try{exitFs();}catch{try{$("forceFs").classList.remove("open","rotated","show-controls","portrait-video","fs-fill");}catch{}}
 try{$("stage").innerHTML="";}catch{}try{clearMediaSession();}catch{}
-current=null;currentKind="video";usingEmbed=false;listenFailed=false;
+current=null;currentKind="video";usingEmbed=false;listenFailed=false;scrubbing=false;
 $("scrub").value=0;$("tCur").textContent="0:00";$("tDur").textContent="0:00";$("playBtn").textContent="▶ Play";setLcd("—");}
 let closingPlayer=false;
 function closePlayer(){if(closingPlayer)return;closingPlayer=true;
@@ -234,20 +234,23 @@ $("player").classList.remove("open");try{$("forceFs").classList.remove("open","r
 try{stopPlayback();}catch{}
 if(wasOpen&&history.state&&history.state.p789){suppressPop=true;try{history.back();}catch{suppressPop=false;}}
 setTimeout(()=>{closingPlayer=false;},50);}
-function mount(kind,src,v,art){usingEmbed=false;const stage=$("stage");
+function mount(kind,src,v,art,onPlayReject){usingEmbed=false;const stage=$("stage");
 const other=kind==="audio"?videoEl:audioEl;if(other&&!other.paused)other.pause();
 const el=kind==="audio"?audioEl:videoEl;
 stage.innerHTML=kind==="audio"?(art||v.thumbnail?`<img class="art" src="${escapeHtml(art||v.thumbnail)}" alt="">`:""):"";
 stage.appendChild(el);
 el.style.cssText=kind==="audio"?"position:absolute;width:1px;height:1px;opacity:0;pointer-events:none":"";
 if(el.srcObject){try{el.srcObject=null;}catch{}}
-el._errorFor=null;el._posKey=v.id;el.preload=kind==="video"?"auto":"metadata";
+el._errorFor=null;el._posKey=v.id;el.preload="auto";el.loop=false;el.muted=false;try{el.volume=1;}catch{}
 if(kind==="video")el.poster=art||v.thumbnail||"";
-if(el._srcKey!==src){el._srcKey=src;el.src=src;}
-else if(el.ended){try{el.currentTime=0;}catch{}}
+if(el._srcKey!==src){el._srcKey=src;el.src=src;try{el.load();}catch{}}
+else if(el.ended||el.error||el.readyState===0){try{el.load();}catch{}try{el.currentTime=0;}catch{}}
 el.playbackRate=kind==="video"?speed:1;
 updateMediaSession(v,art||v.thumbnail);
-const pr=el.play();if(pr&&pr.catch)pr.catch(()=>{setLcd("TAP ▶ TO PLAY");updateMediaSessionState();});
+console.log("[789 mount]",kind,"src set, play() called");
+const pr=el.play();if(pr&&pr.catch)pr.catch(e=>{console.log("[789 mount] play() rejected:",e&&e.name);
+if(onPlayReject){onPlayReject(e);return;}
+setLcd("TAP ▶ TO PLAY");updateMediaSessionState();});
 return el;}
 function watchEmbed(v){playToken++;clearSwitchTimers();watchState=null;killDash();
 const m=current?mediaEl():null;if(m)m.pause();
@@ -285,27 +288,59 @@ try{savePos();}catch{}
 // the later async play() (Feed: only prime when no src yet — never overwrite
 // a live src with the silent WAV, never pause/reset the element here).
 try{const ae=audioEl;if(!ae.isConnected)document.body.appendChild(ae);
-if(!ae.getAttribute("src"))ae.src="data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=";
-const pp=ae.play();if(pp&&pp.catch)pp.catch(()=>{});}catch{}
+// Keep the element actively (silently) playing inside the tap gesture for
+// the whole async fetch: the old 0-length prime ended instantly, so the
+// later play() on the real src landed outside the gesture and iOS left the
+// element paused with metadata loaded — silent, seek bar frozen. A looped
+// silent clip keeps the swap autoplay-eligible (Feed: same-element-playing).
+ae.pause();ae.loop=true;ae.muted=false;ae._srcKey=null;
+if(!silentUrl){const n=4000,b=new Uint8Array(44+n),dv=new DataView(b.buffer);
+const ws=(o,t)=>{for(let i=0;i<t.length;i++)b[o+i]=t.charCodeAt(i);};
+ws(0,"RIFF");dv.setUint32(4,36+n,true);ws(8,"WAVEfmt ");dv.setUint32(16,16,true);
+dv.setUint16(20,1,true);dv.setUint16(22,1,true);dv.setUint32(24,8000,true);
+dv.setUint32(28,8000,true);dv.setUint16(32,1,true);dv.setUint16(34,8,true);
+ws(36,"data");dv.setUint32(40,n,true);b.fill(128,44);
+silentUrl=URL.createObjectURL(new Blob([b],{type:"audio/wav"}));}
+ae.src=silentUrl;try{ae.load();}catch{}
+const pp=ae.play();if(pp&&pp.catch)pp.catch(e=>console.log("[789 listen] prime rejected:",e&&e.name));
+console.log("[789 listen] primed (looped silent)");}catch(e){console.log("[789 listen] prime error",e);}
 killDash();
 openPlayer(v,"audio");const token=++playToken;
 setLcd("🎧 LOADING AUDIO…");
 const data=await ytStreamData(v.id);
 if(token!==playToken||!current||current.id!==v.id||currentKind!=="audio")return;
-const candidates=[...data.audio];if(data.hls)candidates.push(data.hls);
+// Cap attempts: best direct mp4a, companion proxy (verified 206 audio/mp4),
+// low-bitrate proxy, remaining direct mp4s, HLS last. The raw list can hold
+// ~40 duplicate/dub formats — cycling those at 8s each reads as a hang.
+const proxy140=`https://yt.chocolatemoo53.com/latest_version?id=${encodeURIComponent(v.id)}&itag=140&local=true`;
+const proxy139=`https://yt.chocolatemoo53.com/latest_version?id=${encodeURIComponent(v.id)}&itag=139&local=true`;
+const candidates=[...new Set([data.audio[0],proxy140,proxy139,...data.audio.slice(1,4),data.hls].filter(Boolean))].slice(0,6);
+console.log("[789 listen] candidates:",candidates.length);
 if(!candidates.length){listenFailed=true;setLcd("⚠ AUDIO UNAVAILABLE — TAP ▶ TO RETRY OR ▶ WATCH");return;}
 usingEmbed=false;let attempt=0;
 const tryNext=()=>{const src=candidates[attempt++];
-const el=mount("audio",src,v,data.thumb);
-setLcd("🎧 YOUTUBE AUDIO");
+console.log("[789 listen] attempt",attempt,"/",candidates.length);
+let awaitingTap=false;
+const el=mount("audio",src,v,data.thumb,e=>{
+if(token!==playToken||currentKind!=="audio")return;
+if(e&&e.name==="NotAllowedError"){awaitingTap=true;clearTimeout(stall);
+setLcd("🎧 TAP ▶ TO PLAY AUDIO");$("playBtn").textContent="▶ Play";
+console.log("[789 listen] autoplay blocked — awaiting tap");}
+else onErr();});
+setLcd("🎧 LOADING AUDIO…");
 const cleanup=()=>{clearTimeout(stall);el.removeEventListener("error",onErr);el.removeEventListener("playing",onPlaying);
 if(listenCleanup===cleanup)listenCleanup=null;};
 const onErr=()=>{cleanup();
 if(token!==playToken||!current||current.id!==v.id||currentKind!=="audio")return;
 if(attempt<candidates.length){setLcd("🎧 TRYING ANOTHER STREAM…");tryNext();}
 else{listenFailed=true;setLcd("⚠ AUDIO STREAM BLOCKED — TAP ▶ TO RETRY OR ▶ WATCH");}};
-const onPlaying=()=>{clearTimeout(stall);setLcd("🎧 YOUTUBE AUDIO • LOCK-SCREEN READY");};
-const stall=setTimeout(()=>{if(token===playToken&&currentKind==="audio"&&el.readyState<3&&el.currentTime<1)onErr();},8000);
+const onPlaying=()=>{clearTimeout(stall);console.log("[789 listen] playing, t=",el.currentTime);
+setLcd("🎧 YOUTUBE AUDIO • LOCK-SCREEN READY");syncScrub(el);};
+const startT=el.currentTime||0;
+const stall=setTimeout(()=>{if(token!==playToken||currentKind!=="audio"||awaitingTap)return;
+// Paused-with-metadata (autoplay blocked silently) and not-advancing both
+// count as stalled — the old readyState<3 check missed the paused case.
+if(el.paused||(el.currentTime||0)<=startT+0.25){console.log("[789 listen] stall: paused=",el.paused,"readyState=",el.readyState,"t=",el.currentTime);onErr();}},7000);
 listenCleanup=cleanup;
 el.addEventListener("error",onErr);
 el.addEventListener("playing",onPlaying);};
@@ -326,24 +361,32 @@ let swipeY=null;
 $("player").addEventListener("touchstart",e=>{swipeY=e.touches[0].clientY;},{passive:true});
 $("player").addEventListener("touchend",e=>{if(swipeY==null)return;const dy=e.changedTouches[0].clientY-swipeY;swipeY=null;
 if(dy>110&&$("player").scrollTop<=0)closePlayer();},{passive:true});
-$("playBtn").addEventListener("click",()=>{if(usingEmbed)return;if(listenFailed&&currentKind==="audio"&&current){listenYt(current);return;}const m=mediaEl();if(m.paused)m.play().catch(()=>{});else m.pause();});
+$("playBtn").addEventListener("click",()=>{if(usingEmbed)return;if(listenFailed&&currentKind==="audio"&&current){listenYt(current);return;}const m=mediaEl();
+if(m.paused){m.loop=false;m.muted=false;const pr=m.play();if(pr&&pr.catch)pr.catch(e=>{console.log("[789] play tap rejected:",e&&e.name);setLcd("🎧 TAP ▶ TO PLAY AUDIO");});}
+else m.pause();});
 $("modeBtn").addEventListener("click",()=>{if(!current)return;if(currentKind==="audio")streamYt(current);else listenYt(current);});
 $("aspectBtn").addEventListener("click",()=>{aspectIdx=(aspectIdx+1)%ASPECTS.length;applyAspect();saveSettings();});
 $("speedBtn").addEventListener("click",()=>{if(currentKind!=="video")return;const steps=[1,1.25,1.5,1.75,2,0.75];speed=steps[(steps.indexOf(speed)+1)%steps.length];videoEl.playbackRate=speed;updateSpeedBtn();saveSettings();});
 $("backBtn").addEventListener("click",()=>{const m=mediaEl();m.currentTime=Math.max(0,m.currentTime-15);});
 $("fwdBtn").addEventListener("click",()=>{const m=mediaEl();m.currentTime=Math.min(m.duration||Infinity,m.currentTime+15);});
 let scrubbing=false;
+function syncScrub(m){m=m||mediaEl();if(!m||m!==mediaEl()||scrubbing)return;
+const d=m.duration;
+if(Number.isFinite(d)&&d>0)$("scrub").value=Math.round(Math.min(1,(m.currentTime||0)/d)*1000);
+$("tCur").textContent=fmtDur(m.currentTime||0);$("tDur").textContent=fmtDur(Number.isFinite(d)?d:0);}
 $("scrub").addEventListener("input",e=>{scrubbing=true;const m=mediaEl();if(m.duration)$("tCur").textContent=fmtDur(m.duration*e.target.value/1000);});
-$("scrub").addEventListener("change",e=>{const m=mediaEl();if(m.duration)m.currentTime=m.duration*e.target.value/1000;scrubbing=false;});
+$("scrub").addEventListener("change",e=>{const m=mediaEl();if(m.duration)m.currentTime=m.duration*e.target.value/1000;scrubbing=false;syncScrub(m);});
+$("scrub").addEventListener("pointerup",()=>{scrubbing=false;});
+$("scrub").addEventListener("blur",()=>{scrubbing=false;});
 [[audioEl,"audioEl"],[videoEl,"videoEl"]].forEach(([m,id])=>{let lastSave=0;
 m.addEventListener("loadedmetadata",()=>{
 if(m._posKey&&m._restoredFor!==m._srcKey){m._restoredFor=m._srcKey;
 const sv=Number(localStorage.getItem(POS_PREFIX+m._posKey));
 if(sv>5&&sv<(m.duration||Infinity)-10){try{m.currentTime=sv;}catch{}}}
-updateMediaSessionState();});
+updateMediaSessionState();syncScrub(m);});
+m.addEventListener("durationchange",()=>syncScrub(m));
 m.addEventListener("timeupdate",()=>{if(m!==mediaEl()||scrubbing)return;
-if(m.duration)$("scrub").value=Math.round(m.currentTime/m.duration*1000);
-$("tCur").textContent=fmtDur(m.currentTime);$("tDur").textContent=fmtDur(m.duration||0);
+syncScrub(m);
 const n=Date.now();if(n-lastSave>5000){lastSave=n;savePos(m);updateMediaSessionState();}});
 m.addEventListener("play",()=>{if(m===mediaEl())$("playBtn").textContent="⏸ Pause";updateMediaSessionState();});
 m.addEventListener("playing",()=>{updateMediaSessionState();
@@ -411,4 +454,4 @@ applyAspect();updateSpeedBtn();setupMediaSession();ytSearch("");
 if("serviceWorker" in navigator&&/^https?:$/.test(location.protocol)){
 let reloaded=false;navigator.serviceWorker.addEventListener("controllerchange",()=>{if(reloaded||$("player").classList.contains("open"))return;reloaded=true;location.reload();});
 window.addEventListener("load",()=>navigator.serviceWorker.register("./sw.js").then(r=>r.update()).catch(()=>{}));}
-</script><div style="position:fixed;top:calc(env(safe-area-inset-top) + 8px);right:12px;z-index:40;font-size:12px;color:#888;font-weight:600;pointer-events:none">0.9</div></body></html>
+</script><div style="position:fixed;top:calc(env(safe-area-inset-top) + 8px);right:12px;z-index:40;font-size:12px;color:#888;font-weight:600;pointer-events:none">0.10</div></body></html>
